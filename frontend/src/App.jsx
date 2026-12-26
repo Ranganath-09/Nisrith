@@ -1,165 +1,298 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 
-import { getStatus } from "./api.js";
-import Hero from "./components/Hero.jsx";
+import { getBookStatus, getBooks, getHealth } from "./api.js";
+import Footer from "./components/Footer.jsx";
 import LekhanaStage from "./components/LekhanaStage.jsx";
 import MananaStage from "./components/MananaStage.jsx";
 import Navbar from "./components/Navbar.jsx";
-import NisAgentBot from "./components/NisAgentBot.jsx";
-import PathanaStage, { SAMPLE_CHAPTER } from "./components/PathanaStage.jsx";
+import OrbitalAgent from "./components/OrbitalAgent.jsx";
+import PathanaStage from "./components/PathanaStage.jsx";
 import PravachanaStage from "./components/PravachanaStage.jsx";
 import ShravanaStage from "./components/ShravanaStage.jsx";
 
-const stages = ["shravana", "pathana", "lekhana", "manana", "pravachana"];
+const STAGES = ["pathana", "shravana", "lekhana", "manana", "pravachana"];
+const EMPTY_BOOK = {
+  book_id: "",
+  title: "",
+  language_code: "en-IN",
+  raw_text: "",
+  chunks: [],
+  flagged_topics: [],
+  recall_map: null,
+  quiz_questions: [],
+  shaky_pins: [],
+  current_stage: "pathana",
+  completed_stages: [],
+};
+
+function readSavedBook() {
+  try {
+    return JSON.parse(localStorage.getItem("nisrit.activeBook") || "null");
+  } catch {
+    return null;
+  }
+}
+
+function persistBook(book) {
+  if (!book.book_id) return;
+  const cached = {
+    ...book,
+    chunks: (book.chunks || []).map(({ audio_b64, ...chunk }) => chunk),
+  };
+  localStorage.setItem("nisrit.activeBook", JSON.stringify(cached));
+  localStorage.setItem(`nisrit.book.${book.book_id}`, JSON.stringify(cached));
+}
 
 export default function App() {
-  const [sessionStatus, setSessionStatus] = useState({
-    completed_stages: [],
-    next_recommended_stage: "pathana",
-    current_stage: "pathana",
-  });
-  const [statusError, setStatusError] = useState("");
+  const [books, setBooks] = useState([]);
+  const [book, setBook] = useState(() => ({ ...EMPTY_BOOK, ...readSavedBook() }));
   const [activeStage, setActiveStage] = useState("pathana");
-  const [inWorkspace, setInWorkspace] = useState(false);
-  const [chapterText, setChapterText] = useState("");
-  const [activity, setActivity] = useState({ busy: false, message: "" });
+  const [languageCode, setLanguageCode] = useState(
+    () => localStorage.getItem("nisrit.language") || "en-IN",
+  );
+  const [apiOnline, setApiOnline] = useState(null);
+  const [apiError, setApiError] = useState("");
+  const [activity, setActivity] = useState({
+    busy: false,
+    mood: "idle",
+    message: "Ready to scan your next chapter",
+  });
 
-  const refreshStatus = useCallback(async () => {
-    try {
-      setSessionStatus(await getStatus());
-      setStatusError("");
-    } catch (error) {
-      setStatusError(error.message);
-    }
+  const updateBook = useCallback((patch) => {
+    setBook((current) => {
+      const updated = { ...current, ...patch };
+      if (updated.book_id) {
+        persistBook(updated);
+      }
+      return updated;
+    });
+  }, []);
+
+  const refreshBooks = useCallback(async () => {
+    const items = await getBooks();
+    setBooks(Array.isArray(items) ? items : []);
+    return items;
+  }, []);
+
+  const refreshStatus = useCallback(async (bookId = book.book_id) => {
+    if (!bookId) return null;
+    const status = await getBookStatus(bookId);
+    updateBook({
+      current_stage: status.current_stage || "pathana",
+      completed_stages: status.completed_stages || [],
+    });
+    return status;
+  }, [book.book_id, updateBook]);
+
+  useEffect(() => {
+    let active = true;
+    const checkHealth = () => {
+      getHealth()
+        .then((health) => {
+          if (active) setApiOnline(health?.status === "ok");
+        })
+        .catch((error) => {
+          if (active) {
+            setApiOnline(false);
+            setApiError(error.message);
+          }
+        });
+    };
+    checkHealth();
+    getBooks()
+      .then((items) => {
+        if (active) setBooks(Array.isArray(items) ? items : []);
+      })
+      .catch((error) => {
+        if (active) setApiError(error.message);
+      });
+    const timer = window.setInterval(checkHealth, 30_000);
+    return () => {
+      active = false;
+      window.clearInterval(timer);
+    };
   }, []);
 
   useEffect(() => {
-    refreshStatus();
-  }, [refreshStatus]);
+    if (!book.book_id) return;
+    refreshStatus(book.book_id).catch((error) => setApiError(error.message));
+  }, [book.book_id, refreshStatus]);
 
-  function setAgentActivity(busy, message) {
-    setActivity({ busy, message });
-  }
+  const setAgentActivity = useCallback((busy, message, mood = "thinking") => {
+    setActivity({
+      busy,
+      mood: busy ? mood : "idle",
+      message: busy ? message : "Ready when you are",
+    });
+  }, []);
 
-  function openStage(stage) {
-    setActiveStage(stages.includes(stage) ? stage : "pathana");
-    setInWorkspace(true);
-    setStatusError("");
-  }
+  const completedStages = book.completed_stages || [];
 
-  function startOrResume() {
-    const recommended = sessionStatus.next_recommended_stage;
-    openStage(stages.includes(recommended) ? recommended : "pathana");
-  }
-
-  function loadSample() {
-    setChapterText(SAMPLE_CHAPTER);
+  const onBookCreated = useCallback(async (created) => {
+    let status = {};
+    try {
+      status = await getBookStatus(created.book_id);
+    } catch (error) {
+      setApiError(error.message);
+    }
+    const nextBook = {
+      ...EMPTY_BOOK,
+      ...created,
+      current_stage: status.current_stage || "pathana",
+      completed_stages: status.completed_stages || ["pathana"],
+    };
+    setBook(nextBook);
     setActiveStage("pathana");
-    setInWorkspace(true);
-    setStatusError("");
-  }
+    persistBook(nextBook);
+    await refreshBooks();
+    return nextBook;
+  }, [refreshBooks]);
 
-  function renderActiveStage() {
+  const onBookSelect = useCallback(async (selected) => {
+    let cached = null;
+    try {
+      cached = JSON.parse(localStorage.getItem(`nisrit.book.${selected.book_id}`) || "null");
+    } catch {
+      cached = null;
+    }
+    const nextBook = {
+      ...EMPTY_BOOK,
+      ...(cached || {}),
+      book_id: selected.book_id,
+      title: selected.title,
+      current_stage: selected.current_stage || "pathana",
+      completed_stages: [],
+    };
+    setBook(nextBook);
+    persistBook(nextBook);
+    if (nextBook.language_code) {
+      setLanguageCode(nextBook.language_code);
+      localStorage.setItem("nisrit.language", nextBook.language_code);
+    }
+    try {
+      const status = await getBookStatus(selected.book_id);
+      nextBook.current_stage = status.current_stage || "pathana";
+      nextBook.completed_stages = status.completed_stages || [];
+      setBook({ ...nextBook });
+      persistBook(nextBook);
+      setActiveStage(nextBook.current_stage);
+    } catch (error) {
+      setApiError(error.message);
+    }
+  }, []);
+
+  const setLanguage = useCallback((code) => {
+    setLanguageCode(code);
+    localStorage.setItem("nisrit.language", code);
+    updateBook({ language_code: code });
+  }, [updateBook]);
+
+  const stagesContent = useMemo(() => {
+    const shared = {
+      book,
+      languageCode,
+      onActivity: setAgentActivity,
+      onBookUpdate: updateBook,
+      onRefresh: async () => {
+        try {
+          await refreshStatus();
+          await refreshBooks();
+          setApiError("");
+        } catch (error) {
+          setApiError(error.message);
+          throw error;
+        }
+      },
+      setActiveStage,
+    };
     switch (activeStage) {
       case "shravana":
-        return (
-          <ShravanaStage
-            onActivity={setAgentActivity}
-            onUpdated={refreshStatus}
-          />
-        );
+        return <ShravanaStage {...shared} />;
       case "lekhana":
-        return (
-          <LekhanaStage
-            chapterText={chapterText}
-            onActivity={setAgentActivity}
-            onUpdated={refreshStatus}
-          />
-        );
+        return <LekhanaStage {...shared} />;
       case "manana":
-        return <MananaStage onActivity={setAgentActivity} />;
+        return <MananaStage {...shared} />;
       case "pravachana":
-        return <PravachanaStage onActivity={setAgentActivity} />;
+        return <PravachanaStage {...shared} />;
       case "pathana":
       default:
-        return (
-          <PathanaStage
-            initialText={chapterText}
-            onActivity={setAgentActivity}
-            onLoadSample={() => setChapterText(SAMPLE_CHAPTER)}
-            onSaved={refreshStatus}
-            onTextChange={setChapterText}
-          />
-        );
+        return <PathanaStage {...shared} onBookCreated={onBookCreated} />;
     }
-  }
+  }, [
+    activeStage,
+    book,
+    languageCode,
+    onBookCreated,
+    refreshBooks,
+    refreshStatus,
+    setAgentActivity,
+    updateBook,
+  ]);
 
   return (
     <div className="app-shell">
       <Navbar
-        activeStage={inWorkspace ? activeStage : ""}
-        completedStages={sessionStatus.completed_stages || []}
-        hasStarted={Boolean(sessionStatus.completed_stages?.length)}
-        onHome={() => setInWorkspace(false)}
-        onStageSelect={openStage}
-        onStart={startOrResume}
+        apiOnline={apiOnline}
+        book={book}
+        books={books}
+        languageCode={languageCode}
+        onBookSelect={onBookSelect}
+        onLanguageChange={setLanguage}
+        onNewBook={() => {
+          setBook({ ...EMPTY_BOOK });
+          setActiveStage("pathana");
+          localStorage.removeItem("nisrit.activeBook");
+        }}
+        onRefreshBooks={refreshBooks}
       />
-      {statusError && (
-        <div className="connection-note" role="status">
-          <span className="connection-note-dot" />
-          {statusError}
-        </div>
-      )}
+      <main>
+        <section className="intro-wrap">
+          <div className="intro-copy">
+            <p className="eyebrow"><span className="eyebrow-line" /> Reading, returned to you</p>
+            <h1>Make room for<br /><em>what stays.</em></h1>
+            <p className="intro-description">
+              A calmer way through a chapter: read, listen, recall, reflect, and
+              teach it back with your NIS Agent.
+            </p>
+          </div>
+          <OrbitalAgent
+            activeStage={activeStage}
+            completedStages={completedStages}
+            mood={activity.mood}
+            onSelect={setActiveStage}
+            status={activity.message}
+          />
+        </section>
 
-      {inWorkspace ? (
-        <main className="workspace">
-          <div className="workspace-topline">
-            <button className="back-link" onClick={() => setInWorkspace(false)} type="button">
-              <span aria-hidden="true">←</span> Back to the beginning
-            </button>
-            <div className="workspace-agent">
-              <NisAgentBot className="workspace-bot" mood={activity.busy ? "thinking" : "idle"} />
-              <div>
-                <span className="agent-label">NIS Agent</span>
-                <span className="agent-status">
-                  {activity.busy ? activity.message : "Your reading companion"}
-                </span>
-              </div>
-              <span className={`agent-live-dot${activity.busy ? " is-busy" : ""}`} />
+        <section className="workbench" aria-live="polite">
+          <div className="workbench-heading">
+            <div>
+              <p className="eyebrow"><span className="eyebrow-line" /> Your reading desk</p>
+              <h2>{book.title || "Start with a chapter"}</h2>
             </div>
+            {book.book_id && (
+              <div className="book-chip">
+                <span className="status-dot status-dot--ready" />
+                {book.chunks?.length || 0} source passages
+              </div>
+            )}
           </div>
-          <div className="workspace-tabs" aria-label="Current stage">
-            {stages.map((stage, index) => (
-              <button
-                aria-current={activeStage === stage ? "step" : undefined}
-                className={`workspace-tab${activeStage === stage ? " is-active" : ""}`}
-                key={stage}
-                onClick={() => setActiveStage(stage)}
-                type="button"
-              >
-                <span>{String(index + 1).padStart(2, "0")}</span>
-                {stage}
-                {sessionStatus.completed_stages?.includes(stage) && (
-                  <span className="tab-check" aria-label="completed">✓</span>
-                )}
-              </button>
-            ))}
-          </div>
-          {renderActiveStage()}
-        </main>
-      ) : (
-        <Hero
-          activity={activity.busy ? activity.message : ""}
-          mood={activity.busy ? "thinking" : "idle"}
-          onBegin={() => openStage("pathana")}
-          onSample={loadSample}
-        />
-      )}
-      <footer className="site-footer">
-        <span><span className="footer-mark">n</span> nisrit</span>
-        <span>Read with care. Carry it with you.</span>
-        <span className="footer-small">A companion for considered reading</span>
-      </footer>
+          {apiError && (
+            <div className="alert-banner" role="alert">
+              <span className="alert-icon">!</span>
+              <span>{apiError}</span>
+              <button type="button" onClick={() => setApiError("")} aria-label="Dismiss alert">×</button>
+            </div>
+          )}
+          {stagesContent}
+        </section>
+      </main>
+      <Footer onReset={() => {
+        localStorage.removeItem("nisrit.activeBook");
+        setBook({ ...EMPTY_BOOK });
+        setActiveStage("pathana");
+        setApiError("");
+      }} />
     </div>
   );
 }

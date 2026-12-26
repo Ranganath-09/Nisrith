@@ -9,66 +9,53 @@ async function request(path, options = {}) {
     response = await fetch(`${API_BASE}${path}`, {
       ...options,
       headers: {
-        "Content-Type": "application/json",
+        ...(typeof options.body === "string" ? { "Content-Type": "application/json" } : {}),
         ...options.headers,
       },
     });
   } catch {
-    throw new Error(
-      "Nisrit can’t reach the backend. Check that the API is running on localhost:8000.",
-    );
+    throw new Error("The Nisrit API is offline. Start the backend and try again.");
   }
 
   if (!response.ok) {
     let detail = "";
     try {
-      const body = await response.json();
-      detail = typeof body.detail === "string" ? body.detail : "";
+      const payload = await response.json();
+      detail = typeof payload.detail === "string" ? payload.detail : "";
     } catch {
-      // The response body may be empty or non-JSON.
+      // Keep a useful HTTP fallback when the server did not return JSON.
     }
-
     if (response.status === 429) {
-      throw new Error("We’re taking a brief pause to protect API credits. Try again in a minute.");
+      throw new Error("A short pause will protect your API credits. Please try again in a minute.");
     }
-    if (response.status === 400 && detail) {
-      throw new Error(detail);
-    }
-    throw new Error(detail || "Something went wrong. Please try again.");
+    throw new Error(detail || `Request failed (${response.status}). Please try again.`);
   }
-
   return response.json();
 }
 
-export function getStatus() {
-  return request("/api/status");
+const postJson = (path, body) =>
+  request(path, { method: "POST", body: JSON.stringify(body) });
+
+export const getBooks = () => request("/api/books");
+export const getHealth = () => request("/health");
+export const getBookStatus = (bookId) =>
+  request(`/api/status/${encodeURIComponent(bookId)}`);
+
+export const saveChapter = (payload) => postJson("/api/pathana", payload);
+export const createBrief = (payload) => postJson("/api/shravana", payload);
+export const compareRecall = (payload) => postJson("/api/lekhana", payload);
+export const discussTopic = (payload) => postJson("/api/lekhana/discuss", payload);
+export const getQuiz = (payload) => postJson("/api/manana", payload);
+export const evaluateQuiz = (payload) => postJson("/api/manana/evaluate", payload);
+
+export function uploadChapter(formData) {
+  return request("/api/pathana/upload", { method: "POST", body: formData });
 }
 
-export function saveChapter(payload) {
-  return request("/api/pathana", {
-    method: "POST",
-    body: JSON.stringify(payload),
-  });
+export function dictateRecall(formData) {
+  return request("/api/lekhana/dictate", { method: "POST", body: formData });
 }
 
-export function createBrief(payload) {
-  return request("/api/shravana", {
-    method: "POST",
-    body: JSON.stringify(payload),
-  });
-}
-
-export function compareRecall(payload) {
-  return request("/api/lekhana", {
-    method: "POST",
-    body: JSON.stringify(payload),
-  });
-}
-
-export function getMananaStatus() {
-  return request("/api/manana", { method: "POST" });
-}
-
-export function getPravachanaStatus() {
-  return request("/api/pravachana", { method: "POST" });
+export function teachBack(formData) {
+  return request("/api/pravachana", { method: "POST", body: formData });
 }
