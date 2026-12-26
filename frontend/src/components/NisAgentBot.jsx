@@ -1,14 +1,11 @@
 function Eye({ mood, side }) {
-  if (mood === "reading") {
+  if (mood === "reading" || mood === "listening") {
     return <path d="M-5 0 Q0 4 5 0" />;
   }
-  if (mood === "listening") {
-    return <ellipse cx="0" cy="0" rx="4" ry="6" />;
-  }
-  if (mood === "thinking") {
+  if (mood === "thinking" || mood === "idle") {
     return <circle cx={side === "left" ? 1 : -1} cy="-1" r="3.3" />;
   }
-  return <circle cx="0" cy="0" r={mood === "happy" ? 3.8 : 3.2} />;
+  return <circle cx="0" cy="0" r={mood === "happy" || mood === "celebrating" ? 3.8 : 3.2} />;
 }
 
 export default function NisAgentBot({ mood = "idle", className = "" }) {
@@ -50,7 +47,13 @@ export default function NisAgentBot({ mood = "idle", className = "" }) {
         </g>
         <path
           className="bot-smile"
-          d={mood === "happy" ? "M48 77q12 13 24 0" : "M53 78q7 5 14 0"}
+          d={
+            mood === "happy" || mood === "celebrating"
+              ? "M48 77q12 13 24 0"
+              : mood === "speaking"
+                ? "M54 77q6 11 12 0"
+                : "M53 78q7 5 14 0"
+          }
           strokeLinecap="round"
           strokeWidth="2"
         />
