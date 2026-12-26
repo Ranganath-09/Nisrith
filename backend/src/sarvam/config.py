@@ -14,5 +14,5 @@ SARVAM_API_KEY = os.getenv("SARVAM_API_KEY", "")
 #   keep default speaker and multilanguge advantage in STT_MODEL
 CHAT_MODEL = "sarvam-105b-conversations"
 TTS_MODEL = "bulbul:v4-flash"
-TTS_SPEAKER = "simran_en_conversational"
+TTS_SPEAKER = os.getenv("TTS_SPEAKER", "simran_en_conversational")
 STT_MODEL = "saaras:v4"
