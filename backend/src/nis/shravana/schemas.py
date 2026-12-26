@@ -2,10 +2,15 @@ from pydantic import BaseModel
 
 
 class ShravanaRequest(BaseModel):
-    language_code: str = "en-IN"
+    book_id: str
+    topic: str | None = None
+    language_code: str | None = None
 
 
 class ShravanaResponse(BaseModel):
-    brief_script: str
+    book_id: str
+    topic: str | None
+    script: str
     audio_base64: str
     language_code: str
+    cached: bool
