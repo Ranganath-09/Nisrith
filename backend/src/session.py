@@ -1,39 +1,69 @@
 import json
+import uuid
 from pathlib import Path
-from typing import Annotated
 
-from fastapi import Depends
 from pydantic import BaseModel, Field, ValidationError
 
-SESSION_FILE = Path(__file__).resolve().parents[1] / "session.json"
+DATA_DIR = Path(__file__).resolve().parents[1] / "data" / "books"
+DATA_DIR.mkdir(parents=True, exist_ok=True)
 
 
-class SessionState(BaseModel):
+class BookSession(BaseModel):
+    book_id: str = Field(default_factory=lambda: str(uuid.uuid4()))
+    title: str = ""
     raw_text: str = ""
-    flagged_lines: list[str] = Field(default_factory=list)
+    language_code: str = "en-IN"
+    flagged_topics: list[str] = Field(default_factory=list)
+    chunks: list[dict] = Field(default_factory=list)
     brief_script: str = ""
-    remembered: list[str] = Field(default_factory=list)
-    missed: list[str] = Field(default_factory=list)
+    recall_map: dict = Field(default_factory=dict)
+    side_chat: list[dict] = Field(default_factory=list)
+    quiz_questions: list[dict] = Field(default_factory=list)
     shaky_pins: list[str] = Field(default_factory=list)
+    pravachana_history: list[dict] = Field(default_factory=list)
     current_stage: str = "pathana"
 
 
-def load_session() -> SessionState:
-    if not SESSION_FILE.exists():
-        return SessionState()
+def _book_path(book_id: str) -> Path:
+    safe_id = "".join(char for char in book_id if char.isalnum() or char in "-_")
+    if not safe_id:
+        raise ValueError("A valid book_id is required.")
+    return DATA_DIR / f"{safe_id}.json"
 
+
+def list_books() -> list[dict]:
+    books: list[dict] = []
+    for path in sorted(DATA_DIR.glob("*.json")):
+        try:
+            book = BookSession.model_validate_json(path.read_text(encoding="utf-8"))
+            books.append({
+                "book_id": book.book_id,
+                "title": book.title,
+                "current_stage": book.current_stage,
+            })
+        except (json.JSONDecodeError, ValidationError):
+            continue
+    return books
+
+
+def load_book(book_id: str) -> BookSession | None:
+    path = _book_path(book_id)
+    if not path.exists():
+        return None
     try:
-        return SessionState.model_validate_json(SESSION_FILE.read_text(encoding="utf-8"))
+        return BookSession.model_validate_json(path.read_text(encoding="utf-8"))
     except (json.JSONDecodeError, ValidationError) as exc:
-        raise RuntimeError(f"Unable to load session state from {SESSION_FILE}.") from exc
+        raise RuntimeError(f"Unable to load book {book_id}.") from exc
 
 
-def save_session(state: SessionState) -> None:
-    SESSION_FILE.write_text(state.model_dump_json(indent=2) + "\n", encoding="utf-8")
+def save_book(session: BookSession) -> None:
+    path = _book_path(session.book_id)
+    path.write_text(session.model_dump_json(indent=2) + "\n", encoding="utf-8")
 
 
-def get_session() -> SessionState:
-    return load_session()
-
-
-SessionDependency = Annotated[SessionState, Depends(get_session)]
+def delete_book(book_id: str) -> bool:
+    path = _book_path(book_id)
+    if not path.exists():
+        return False
+    path.unlink()
+    return True
